@@ -67,38 +67,64 @@ export function jourParis(instant: Date) {
 
 const chevauche = (a: Intervalle, b: Intervalle) => a.debut < b.fin && b.debut < a.fin;
 
+export type Moment = "matin" | "apres-midi";
+
+export type OptionsRecherche = {
+  /** Premier jour à regarder (instant quelconque de ce jour) ; par défaut maintenant */
+  depuis?: Date;
+  /** Ne garder que le matin (avant 12 h) ou l'après-midi */
+  moment?: Moment;
+  /** Nombre maximal de créneaux renvoyés */
+  max?: number;
+  /** Nombre maximal de créneaux par jour, pour proposer plusieurs jours */
+  parJour?: number;
+};
+
 /**
- * Liste les créneaux libres à partir de `maintenant`, sur `nbJours` jours calendaires.
- * `occupe` = plages déjà prises dans l'agenda.
+ * Liste les créneaux libres sur `nbJours` jours calendaires à partir de `options.depuis`
+ * (jamais avant `maintenant` + délai minimal). `occupe` = plages déjà prises dans l'agenda.
  */
 export function creneauxLibres(
   maintenant: Date,
   occupe: Intervalle[],
   nbJours: number,
   horaires: Horaires = HORAIRES_HEXORIA,
-  max = 6,
+  options: OptionsRecherche = {},
 ): Intervalle[] {
+  const { max = 6, parJour = 2, moment } = options;
+  const depuis = options.depuis && options.depuis > maintenant ? options.depuis : maintenant;
   const resultat: Intervalle[] = [];
   const auPlusTot = maintenant.getTime() + horaires.delaiMin * 60000;
   const duree = horaires.dureeMin * 60000;
 
   for (let i = 0; i < nbJours && resultat.length < max; i++) {
-    // Midi UTC + i jours : tombe toujours sur le bon jour à Paris
-    const j = jourParis(new Date(maintenant.getTime() + i * 86400000));
+    const j = jourParis(new Date(depuis.getTime() + i * 86400000));
     if (!horaires.jours.includes(j.semaine)) continue;
+    let ceJour = 0;
 
     for (const [ouverture, fermeture] of horaires.plages) {
-      for (let h = ouverture; h + horaires.dureeMin / 60 <= fermeture; h += horaires.dureeMin / 60) {
+      for (let h = ouverture; h + horaires.dureeMin / 60 <= fermeture && ceJour < parJour; h += horaires.dureeMin / 60) {
+        if (moment === "matin" && h >= 12) continue;
+        if (moment === "apres-midi" && h < 12) continue;
         const debut = heureParis(j.annee, j.mois, j.jour, h);
         if (debut.getTime() < auPlusTot) continue;
         const creneau = { debut, fin: new Date(debut.getTime() + duree) };
         if (occupe.some((o) => chevauche(o, creneau))) continue;
         resultat.push(creneau);
+        ceJour++;
         if (resultat.length >= max) return resultat;
       }
     }
   }
   return resultat;
+}
+
+/** « 2026-12-08 » → instant de 0 h ce jour-là à Paris ; null si invalide. */
+export function dateDuJour(texte: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texte.trim());
+  if (!m) return null;
+  const d = heureParis(+m[1], +m[2], +m[3], 0);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 /** Vrai si le créneau respecte les horaires d'ouverture. */
