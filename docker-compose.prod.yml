@@ -22,6 +22,10 @@ services:
         SITE_ENV: ${SITE_ENV:-production}
     image: hexoria-web:latest
     restart: unless-stopped
+    # Variables lues à l'exécution (standard IA : secret + Google Agenda), voir .env.example
+    env_file:
+      - path: .env
+        required: false
     networks:
       web:
         aliases: [hexoria-web]
