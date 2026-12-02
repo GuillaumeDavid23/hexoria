@@ -6,7 +6,9 @@
  * Variables d'environnement (exécution, pas build) :
  *   GOOGLE_SA_EMAIL        e-mail du compte de service
  *   GOOGLE_SA_PRIVATE_KEY  clé privée PEM (les retours à la ligne peuvent être écrits \n)
- *   GOOGLE_CALENDAR_ID     identifiant de l'agenda (souvent l'adresse Gmail)
+ *   GOOGLE_CALENDAR_ID     agenda où sont créés les rendez-vous (souvent l'adresse Gmail)
+ *   GOOGLE_BUSY_CALENDAR_IDS  (facultatif) autres agendas à éviter, séparés par des virgules
+ *                          (ex. agenda partagé du couple). GOOGLE_CALENDAR_ID est toujours inclus.
  */
 import { createSign } from "node:crypto";
 import type { Intervalle } from "./creneaux";
@@ -62,16 +64,29 @@ async function appel<T>(chemin: string, corps: unknown): Promise<T> {
   return (await rep.json()) as T;
 }
 
-/** Plages occupées de l'agenda entre deux instants. */
-export async function plagesOccupees(debut: Date, fin: Date): Promise<Intervalle[]> {
+/** Agendas dont les événements rendent un créneau indisponible. */
+function agendasOccupes(): string[] {
   const { agenda } = config();
+  const autres = (process.env.GOOGLE_BUSY_CALENDAR_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return [...new Set([agenda, ...autres])];
+}
+
+/** Plages occupées (tous agendas surveillés confondus) entre deux instants. */
+export async function plagesOccupees(debut: Date, fin: Date): Promise<Intervalle[]> {
+  const ids = agendasOccupes();
   const data = await appel<{ calendars: Record<string, { busy: { start: string; end: string }[]; errors?: unknown[] }> }>(
     "/freeBusy",
-    { timeMin: debut.toISOString(), timeMax: fin.toISOString(), items: [{ id: agenda }] },
+    { timeMin: debut.toISOString(), timeMax: fin.toISOString(), items: ids.map((id) => ({ id })) },
   );
-  const cal = data.calendars[agenda];
-  if (!cal || cal.errors?.length) throw new Error("Agenda inaccessible (partage avec le compte de service ?)");
-  return cal.busy.map((b) => ({ debut: new Date(b.start), fin: new Date(b.end) }));
+  return ids.flatMap((id) => {
+    const cal = data.calendars[id];
+    // Un agenda illisible ne doit jamais laisser croire qu'il est libre
+    if (!cal || cal.errors?.length) throw new Error(`Agenda ${id} inaccessible (partage avec le compte de service ?)`);
+    return cal.busy.map((b) => ({ debut: new Date(b.start), fin: new Date(b.end) }));
+  });
 }
 
 /** Crée l'événement de rendez-vous. */
