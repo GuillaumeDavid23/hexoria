@@ -30,6 +30,27 @@ services:
       web:
         aliases: [hexoria-web]
 
+  # Rappel de la veille aux clients du standard IA : chaque soir à 18 h (heure de Paris),
+  # appelle /api/standard/rappels avec le secret du standard (lu dans .env).
+  rappels:
+    image: alpine:3.20
+    restart: unless-stopped
+    depends_on: [app]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Fuseau POSIX (l'image n'embarque pas tzdata) : Paris, heure d'été comprise
+      TZ: CET-1CEST,M3.5.0,M10.5.0/3
+    command:
+      - sh
+      - -c
+      - |
+        # crond ne transmet pas l'environnement aux tâches : le secret est écrit dans la ligne de cron
+        echo "0 18 * * * wget -q -O - --header 'x-standard-secret: $$STANDARD_SECRET' --post-data '' http://hexoria-web:3000/api/standard/rappels" > /etc/crontabs/root
+        exec crond -f -l 8
+    networks: [web]
+
 networks:
   web:
     external: true

@@ -65,6 +65,28 @@ export function jourParis(instant: Date) {
   return { annee: +p.year, mois: +p.month, jour: +p.day, semaine };
 }
 
+/** Dimanche de Pâques (algorithme de Meeus), en [mois, jour]. */
+function paques(annee: number): [number, number] {
+  const a = annee % 19, b = Math.floor(annee / 100), c = annee % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return [Math.floor((h + l - 7 * m + 114) / 31), ((h + l - 7 * m + 114) % 31) + 1];
+}
+
+/** Vrai si la date est un jour férié en France métropolitaine. */
+export function estFerie(annee: number, mois: number, jour: number): boolean {
+  const cle = `${mois}-${jour}`;
+  if (["1-1", "5-1", "5-8", "7-14", "8-15", "11-1", "11-11", "12-25"].includes(cle)) return true;
+  const [pm, pj] = paques(annee);
+  const base = Date.UTC(annee, pm - 1, pj);
+  // Lundi de Pâques (+1), Ascension (+39), lundi de Pentecôte (+50)
+  return [1, 39, 50].some((n) => {
+    const d = new Date(base + n * 86400000);
+    return d.getUTCMonth() + 1 === mois && d.getUTCDate() === jour;
+  });
+}
+
 const chevauche = (a: Intervalle, b: Intervalle) => a.debut < b.fin && b.debut < a.fin;
 
 export type Moment = "matin" | "apres-midi";
@@ -99,7 +121,7 @@ export function creneauxLibres(
 
   for (let i = 0; i < nbJours && resultat.length < max; i++) {
     const j = jourParis(new Date(depuis.getTime() + i * 86400000));
-    if (!horaires.jours.includes(j.semaine)) continue;
+    if (!horaires.jours.includes(j.semaine) || estFerie(j.annee, j.mois, j.jour)) continue;
     let ceJour = 0;
 
     for (const [ouverture, fermeture] of horaires.plages) {
@@ -130,7 +152,7 @@ export function dateDuJour(texte: string): Date | null {
 /** Vrai si le créneau respecte les horaires d'ouverture. */
 export function dansLesHoraires(debut: Date, horaires: Horaires = HORAIRES_HEXORIA): boolean {
   const j = jourParis(debut);
-  if (!horaires.jours.includes(j.semaine)) return false;
+  if (!horaires.jours.includes(j.semaine) || estFerie(j.annee, j.mois, j.jour)) return false;
   return horaires.plages.some(([o, f]) => {
     for (let h = o; h + horaires.dureeMin / 60 <= f; h += horaires.dureeMin / 60) {
       if (heureParis(j.annee, j.mois, j.jour, h).getTime() === debut.getTime()) return true;
